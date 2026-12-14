@@ -7,15 +7,22 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import '../bloc/backup_cubit.dart';
+import '../bloc/backup_state.dart';
 import '../bloc/customer_bloc.dart';
 import '../bloc/customer_event.dart';
 import '../core/theme/atelier_theme.dart';
 import '../database/database_helper.dart';
+import '../services/backup_composition_root.dart';
+import '../services/backup_scheduler.dart';
 import '../services/backup_service.dart';
+import '../widgets/drive_backup_section.dart';
 import '../widgets/tb_snackbar.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.backupCubit});
+
+  final BackupCubit? backupCubit;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -23,6 +30,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final BackupService _backupService = BackupService();
+  late final BackupCubit _backupCubit;
+  late final bool _ownsBackupCubit;
 
   int _customerCount = 0;
   int _attachmentCount = 0;
@@ -35,7 +44,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.backupCubit != null) {
+      _backupCubit = widget.backupCubit!;
+      _ownsBackupCubit = false;
+    } else {
+      final composition = createBackupComposition();
+      final scheduler = BackupScheduler(
+        workmanager: PluginWorkmanagerClient(),
+        settingsRepository: composition.settingsRepository,
+        changeTracker: composition.changeTracker,
+        logger: composition.logger,
+      );
+      _backupCubit = BackupCubit(
+        settingsRepository: composition.settingsRepository,
+        scheduler: scheduler,
+        engine: composition.engine,
+        authService: composition.authService,
+        logger: composition.logger,
+        onClose: composition.dispose,
+      )..initialize();
+      _ownsBackupCubit = true;
+    }
     _loadStatsAndBackupDate();
+  }
+
+  @override
+  void dispose() {
+    if (_ownsBackupCubit) {
+      _backupCubit.close();
+    }
+    super.dispose();
   }
 
   // ── Load Stats & Backup Info ────────────────────────────────────────────────
@@ -331,73 +369,87 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Column(
+    return BlocProvider<BackupCubit>.value(
+      value: _backupCubit,
+      child: BlocListener<BackupCubit, BackupState>(
+        listenWhen: (previous, current) =>
+            previous.settings.lastBackupAt != current.settings.lastBackupAt,
+        listener: (context, state) {
+          if (mounted && state.settings.lastBackupAt != _lastBackupDate) {
+            setState(() => _lastBackupDate = state.settings.lastBackupAt);
+          }
+        },
+        child: Scaffold(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          body: SafeArea(
+            child: Stack(
               children: [
-                _buildHeader(),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 60),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildOverviewSection(),
-                        const SizedBox(height: 32),
-                        _buildDataSection(),
-                        const SizedBox(height: 32),
-                        ThemeSelector(),
-                        const SizedBox(height: 32),
-                        _buildAboutSection(),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-
-            // Busy Overlay during Export/Import
-            if (_busyMessage != null)
-              Container(
-                color: Colors.black.withOpacity(0.65),
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 32,
-                      vertical: 24,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surfaceContainer,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: Theme.of(context).colorScheme.outline,
+                Column(
+                  children: [
+                    _buildHeader(),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(24, 16, 24, 60),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildOverviewSection(),
+                            const SizedBox(height: 32),
+                            const DriveBackupSection(),
+                            const SizedBox(height: 32),
+                            _buildDataSection(),
+                            const SizedBox(height: 32),
+                            ThemeSelector(),
+                            const SizedBox(height: 32),
+                            _buildAboutSection(),
+                          ],
+                        ),
                       ),
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const CircularProgressIndicator(
-                          color: AtelierTheme.brandPrimary,
-                          strokeWidth: 2,
+                  ],
+                ),
+
+                // Busy Overlay during Export/Import
+                if (_busyMessage != null)
+                  Container(
+                    color: Colors.black.withOpacity(0.65),
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 32,
+                          vertical: 24,
                         ),
-                        const SizedBox(height: 16),
-                        Text(
-                          _busyMessage!,
-                          style: TextStyle(
-                            fontFamily: 'Satoshi',
-                            color: Theme.of(context).colorScheme.onSurface,
-                            fontSize: 14,
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainer,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.outline,
                           ),
                         ),
-                      ],
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const CircularProgressIndicator(
+                              color: AtelierTheme.brandPrimary,
+                              strokeWidth: 2,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              _busyMessage!,
+                              style: TextStyle(
+                                fontFamily: 'Satoshi',
+                                color: Theme.of(context).colorScheme.onSurface,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );

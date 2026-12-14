@@ -164,15 +164,36 @@
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../services/change_tracker.dart';
+
 class DatabaseHelper {
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   static Database? _database;
 
-  DatabaseHelper._internal();
+  final Future<Database> Function()? _databaseProvider;
+  final ChangeTracker _changeTracker;
+
+  DatabaseHelper._internal({
+    Future<Database> Function()? databaseProvider,
+    ChangeTracker? changeTracker,
+  })  : _databaseProvider = databaseProvider,
+        _changeTracker = changeTracker ?? SharedPreferencesChangeTracker();
 
   factory DatabaseHelper() => _instance;
 
+  /// Creates an isolated [DatabaseHelper] with injected [databaseProvider]
+  /// and [changeTracker] for unit testing.
+  DatabaseHelper.withDependencies({
+    required Future<Database> Function() databaseProvider,
+    required ChangeTracker changeTracker,
+  })  : _databaseProvider = databaseProvider,
+        _changeTracker = changeTracker;
+
   Future<Database> get database async {
+    final customProvider = _databaseProvider;
+    if (customProvider != null) {
+      return customProvider();
+    }
     if (_database != null) return _database!;
     _database = await _initDatabase();
     return _database!;
@@ -232,12 +253,16 @@ class DatabaseHelper {
 
   Future<int> insertCustomer(Map<String, dynamic> customer) async {
     final db = await database;
-    return await db.insert('customers', customer);
+    final id = await db.insert('customers', customer);
+    await _changeTracker.markDirty();
+    return id;
   }
 
   Future<int> insertImage(Map<String, dynamic> image) async {
     final db = await database;
-    return await db.insert('images', image);
+    final id = await db.insert('images', image);
+    await _changeTracker.markDirty();
+    return id;
   }
 
   /// Needed for backup service and settings page stats
@@ -317,13 +342,33 @@ class DatabaseHelper {
 
   Future<int> deleteImage(int imageId) async {
     final db = await database;
-    return await db.delete('images', where: 'id = ?', whereArgs: [imageId]);
+    final deletedCount = await db.delete(
+      'images',
+      where: 'id = ?',
+      whereArgs: [imageId],
+    );
+    if (deletedCount > 0) {
+      await _changeTracker.markDirty();
+    }
+    return deletedCount;
   }
 
   Future<int> deleteCustomer(int id) async {
     final db = await database;
-    await db.delete('images', where: 'customer_id = ?', whereArgs: [id]);
-    return await db.delete('customers', where: 'id = ?', whereArgs: [id]);
+    final deletedImages = await db.delete(
+      'images',
+      where: 'customer_id = ?',
+      whereArgs: [id],
+    );
+    final deletedCustomers = await db.delete(
+      'customers',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    if (deletedImages > 0 || deletedCustomers > 0) {
+      await _changeTracker.markDirty();
+    }
+    return deletedCustomers;
   }
 
   Future<Map<String, dynamic>?> getCustomer(int id) async {
@@ -348,11 +393,15 @@ class DatabaseHelper {
 
   Future<int> updateCustomer(int id, Map<String, dynamic> customer) async {
     final db = await database;
-    return await db.update(
+    final updatedCount = await db.update(
       'customers',
       customer,
       where: 'id = ?',
       whereArgs: [id],
     );
+    if (updatedCount > 0) {
+      await _changeTracker.markDirty();
+    }
+    return updatedCount;
   }
 }

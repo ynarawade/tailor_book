@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
@@ -7,12 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
+import 'backup_image_path_resolver.dart';
+import 'backup_settings_repository.dart';
+import 'backup_snapshot_serializer.dart';
 
-const _kBackupVersion = 1;
-const _kLastBackupKey = 'last_backup_date';
 const _kBackupExtension = 'zip';
 
 /// Result wrapper so UI can show success / error without try-catching everywhere.
@@ -25,22 +24,36 @@ class BackupResult {
 }
 
 class BackupService {
-  final DatabaseHelper _db = DatabaseHelper();
+  final DatabaseHelper _db;
+  final BackupSettingsRepository _settingsRepository;
+  final BackupSnapshotSerializer _serializer;
+  final BackupImagePathResolver _pathResolver;
+
+  BackupService({
+    DatabaseHelper? db,
+    BackupSettingsRepository? settingsRepository,
+    BackupSnapshotSerializer serializer = const BackupSnapshotSerializer(),
+    BackupImagePathResolver pathResolver = const BackupImagePathResolver(),
+  })  : _db = db ?? DatabaseHelper(),
+        _settingsRepository =
+            settingsRepository ?? SharedPreferencesBackupSettingsRepository(),
+        _serializer = serializer,
+        _pathResolver = pathResolver;
 
   // ─────────────────────────────────────────────
-  //  Last backup date (stored in SharedPreferences)
+  //  Last backup date (stored via BackupSettingsRepository)
   // ─────────────────────────────────────────────
 
   Future<DateTime?> getLastBackupDate() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kLastBackupKey);
-    if (raw == null) return null;
-    return DateTime.tryParse(raw);
+    final settings = await _settingsRepository.load();
+    return settings.lastBackupAt;
   }
 
   Future<void> _saveLastBackupDate() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kLastBackupKey, DateTime.now().toIso8601String());
+    final current = await _settingsRepository.load();
+    await _settingsRepository.save(
+      current.copyWith(lastBackupAt: DateTime.now()),
+    );
   }
 
   // ─────────────────────────────────────────────
@@ -136,50 +149,33 @@ class BackupService {
 
   Future<Uint8List> _buildBackupJson() async {
     final customersRaw = await _db.getAllCustomers();
-    final List<Map<String, dynamic>> customersWithImages = [];
+    final imagesByCustomerId = <int, List<Map<String, dynamic>>>{};
 
     for (final c in customersRaw) {
-      final imagesRaw = await _db.getCustomerImages(c['id'] as int);
-      final images = imagesRaw.map((img) {
-        return {
-          'image_type': img['image_type'],
-          'created_at': img['created_at'],
-          // Store only the filename; we rebuild the path on import
-          'file_name': path.basename(img['image_path'] as String),
-        };
-      }).toList();
-
-      customersWithImages.add({
-        'id': c['id'],
-        'name': c['name'],
-        'mobile_number': c['mobile_number'],
-        'created_at': c['created_at'],
-        'images': images,
-      });
+      final customerId = c['id'] as int;
+      imagesByCustomerId[customerId] = await _db.getCustomerImages(customerId);
     }
 
-    final payload = {
-      'version': _kBackupVersion,
-      'exported_at': DateTime.now().toIso8601String(),
-      'customers': customersWithImages,
-    };
-
-    return Uint8List.fromList(utf8.encode(jsonEncode(payload)));
+    final snapshot = _serializer.fromDatabaseRows(
+      customerRows: customersRaw,
+      imagesByCustomerId: imagesByCustomerId,
+    );
+    return _serializer.toJsonBytes(snapshot);
   }
 
   Future<List<_ImageEntry>> _collectImageEntries() async {
     final customersRaw = await _db.getAllCustomers();
     final entries = <_ImageEntry>[];
-    final appDir = await getApplicationDocumentsDirectory(); // ADD THIS
+    final appDir = await getApplicationDocumentsDirectory();
 
     for (final c in customersRaw) {
       final imagesRaw = await _db.getCustomerImages(c['id'] as int);
       for (final img in imagesRaw) {
         final storedPath = img['image_path'] as String;
-        // ADD: resolve relative -> absolute, same logic as CustomerDetailsScreen
-        final sourcePath = storedPath.startsWith('/')
-            ? storedPath
-            : path.join(appDir.path, storedPath);
+        final sourcePath = _pathResolver.resolveAbsolutePath(
+          documentsDirPath: appDir.path,
+          storedPath: storedPath,
+        );
 
         final file = File(sourcePath);
         if (await file.exists()) {
@@ -241,10 +237,6 @@ class BackupService {
         _ExtractInput(zipPath: filePath, destDir: extractDir.path),
       );
 
-      await for (final entity in extractDir.list(recursive: true)) {
-        print(entity.path);
-      }
-
       final jsonFile = File(path.join(extractDir.path, 'backup.json'));
       if (!await jsonFile.exists()) {
         return const BackupResult.err(
@@ -252,110 +244,74 @@ class BackupService {
         );
       }
 
-      final payload =
-          jsonDecode(await jsonFile.readAsString()) as Map<String, dynamic>;
-      final version = payload['version'] as int? ?? 0;
-
-      if (version > _kBackupVersion) {
+      final snapshot = _serializer.fromJsonString(await jsonFile.readAsString());
+      if (snapshot.version > BackupSnapshotSerializer.currentVersion) {
         return const BackupResult.err(
           'This backup was created with a newer version of the app. '
           'Please update the app and try again.',
         );
       }
 
-      final customers = payload['customers'] as List<dynamic>;
-      await for (final entity in Directory(
-        extractDir.path,
-      ).list(recursive: true)) {
-        print(entity.path);
-      }
       final appDir = await getApplicationDocumentsDirectory();
       int restored = 0;
       int overwritten = 0;
 
-      for (final raw in customers) {
-        final c = raw as Map<String, dynamic>;
-        final mobile = c['mobile_number'] as String;
-        final images = c['images'] as List<dynamic>;
-
-        final existing = await _db.getCustomerByMobile(mobile);
+      for (final customer in snapshot.customers) {
+        final existing = await _db.getCustomerByMobile(customer.mobileNumber);
         int customerId;
 
         if (existing != null) {
           customerId = existing['id'] as int;
-          await _db.updateCustomer(customerId, {
-            'name': c['name'],
-            'mobile_number': mobile,
-          });
+          await _db.updateCustomer(
+            customerId,
+            _serializer.toUpdateCustomerRow(customer),
+          );
           await _deleteCustomerImages(customerId, appDir);
           overwritten++;
         } else {
-          customerId = await _db.insertCustomer({
-            'name': c['name'],
-            'mobile_number': mobile,
-            'created_at': c['created_at'],
-          });
+          customerId = await _db.insertCustomer(
+            _serializer.toNewCustomerRow(customer),
+          );
           restored++;
         }
 
         final customerDir = Directory(
-          path.join(appDir.path, 'customer_images', 'customer_$customerId'),
+          _pathResolver.resolveAbsolutePath(
+            documentsDirPath: appDir.path,
+            storedPath: _pathResolver.customerDirectoryRelativePath(customerId),
+          ),
         );
         if (!await customerDir.exists()) {
           await customerDir.create(recursive: true);
         }
 
-        for (final imgRaw in images) {
-          final img = imgRaw as Map<String, dynamic>;
-          final originalCustomerId = c['id'];
-          final fileName = img['file_name'] as String;
-
+        for (final image in customer.images) {
           final srcPath = path.join(
             extractDir.path,
             'images',
-            'customer_$originalCustomerId',
-            fileName,
+            'customer_${customer.id}',
+            image.fileName,
           );
           final srcFile = File(srcPath);
-          // TEMP DEBUG
-          print('Looking for image at: $srcPath');
-          print('Exists: ${await srcFile.exists()}');
-          if (!await srcFile.exists()) {
-            final imagesDir = Directory(path.join(extractDir.path, 'images'));
-            if (await imagesDir.exists()) {
-              print('Contents of extractDir/images:');
-              await for (final entity in imagesDir.list(recursive: true)) {
-                print('  ${entity.path}');
-              }
-            } else {
-              print('extractDir/images does not exist at all!');
-            }
-          }
           if (!await srcFile.exists()) continue;
 
-          final destPath = path.join(customerDir.path, fileName);
+          final relativeDatabasePath = _pathResolver.relativeImagePath(
+            customerId: customerId,
+            fileName: image.fileName,
+          );
+          final destPath = _pathResolver.resolveAbsolutePath(
+            documentsDirPath: appDir.path,
+            storedPath: relativeDatabasePath,
+          );
           await srcFile.copy(destPath);
 
-          final copiedFile = File(destPath);
-
-          print("Copied : ${await copiedFile.exists()}");
-          print("Destination : $destPath");
-
-          // ADD: store relative path, matching customerDirSubPath convention used elsewhere
-          final relativeDatabasePath = path.join(
-            'customer_images',
-            'customer_$customerId',
-            fileName,
+          await _db.insertImage(
+            _serializer.toImageRow(
+              image,
+              customerId: customerId,
+              relativeImagePath: relativeDatabasePath,
+            ),
           );
-
-          final newId = await _db.insertImage({
-            'customer_id': customerId,
-            'image_path': relativeDatabasePath,
-            'image_type': img['image_type'] ?? 'general',
-            'created_at': img['created_at'],
-          });
-
-          print('Inserted image row with id: $newId');
         }
       }
 
@@ -379,9 +335,10 @@ class BackupService {
     final imagesRaw = await _db.getCustomerImages(customerId);
     for (final img in imagesRaw) {
       final storedPath = img['image_path'] as String;
-      final fullPath = storedPath.startsWith('/')
-          ? storedPath
-          : path.join(appDir.path, storedPath);
+      final fullPath = _pathResolver.resolveAbsolutePath(
+        documentsDirPath: appDir.path,
+        storedPath: storedPath,
+      );
       final file = File(fullPath);
       if (await file.exists()) await file.delete();
       await _db.deleteImage(img['id'] as int);
@@ -431,8 +388,6 @@ class BackupService {
         outFile.parent.createSync(recursive: true);
 
         outFile.writeAsBytesSync(entry.readBytes()!);
-
-        print("Extracted: $outputPath");
       } else {
         Directory(outputPath).createSync(recursive: true);
       }

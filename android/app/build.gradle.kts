@@ -15,7 +15,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.yadnesh.tailorbook"
+    namespace = "com.udyojak.atlier"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -29,7 +29,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.yadnesh.tailorbook"
+        applicationId = "com.udyojak.atlier"
 
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
