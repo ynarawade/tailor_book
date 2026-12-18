@@ -171,6 +171,7 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
         return;
       }
 
+      if (!mounted) return;
       context.read<CustomerBloc>().add(
         AddCustomer(name: name, mobileNumber: phone),
       );
@@ -304,7 +305,7 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AtelierTheme.brandPrimary,
                         disabledBackgroundColor: AtelierTheme.brandPrimary
-                            .withOpacity(0.5),
+                            .withValues(alpha: 0.5),
                         minimumSize: const Size.fromHeight(52),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(999),
@@ -418,7 +419,7 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
   Widget _buildDuplicateModal() {
     final dup = _duplicateCustomer!;
     return Container(
-      color: Colors.black.withOpacity(0.65),
+      color: Colors.black.withValues(alpha: 0.65),
       alignment: Alignment.center,
       padding: const EdgeInsets.all(24),
       child: Material(

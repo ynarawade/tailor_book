@@ -67,7 +67,7 @@ void main() {
       final settings = await repository.load();
 
       expect(settings, const BackupSettings());
-      expect(settings.frequency, BackupFrequency.off);
+      expect(settings.frequency, BackupFrequency.daily);
       expect(settings.wifiOnly, isTrue);
     });
 
@@ -79,6 +79,7 @@ void main() {
         lastBackupAt: timestamp,
         lastError: 'Upload failed',
         googleAccountEmail: 'atelier@example.com',
+        googleAccountPhotoUrl: 'https://example.com/photo.jpg',
       );
 
       await repository.save(expected);
@@ -99,6 +100,7 @@ void main() {
           lastBackupAt: DateTime(2026, 12, 14),
           lastError: 'Old error',
           googleAccountEmail: 'user@example.com',
+          googleAccountPhotoUrl: 'https://example.com/photo.jpg',
         ),
       );
 
@@ -108,6 +110,7 @@ void main() {
           lastBackupAt: null,
           lastError: null,
           googleAccountEmail: null,
+          googleAccountPhotoUrl: null,
         ),
       );
 
@@ -115,15 +118,16 @@ void main() {
       expect(loaded.lastBackupAt, isNull);
       expect(loaded.lastError, isNull);
       expect(loaded.googleAccountEmail, isNull);
+      expect(loaded.googleAccountPhotoUrl, isNull);
     });
 
-    test('load falls back to off when stored frequency is invalid', () async {
+    test('load falls back to daily when stored frequency is invalid', () async {
       SharedPreferences.setMockInitialValues({
         SharedPreferencesBackupSettingsRepository.frequencyKey: 'hourly',
       });
 
       final loaded = await repository.load();
-      expect(loaded.frequency, BackupFrequency.off);
+      expect(loaded.frequency, BackupFrequency.daily);
       expect(logger.messages, isNotEmpty);
     });
 

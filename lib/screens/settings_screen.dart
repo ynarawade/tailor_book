@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:atelier/widgets/ThemeSelector.dart';
+import 'package:atelier/widgets/theme_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -9,26 +9,35 @@ import 'package:path_provider/path_provider.dart';
 
 import '../bloc/backup_cubit.dart';
 import '../bloc/backup_state.dart';
-import '../bloc/customer_bloc.dart';
-import '../bloc/customer_event.dart';
+// import '../bloc/customer_bloc.dart';
+// import '../bloc/customer_event.dart';
 import '../core/theme/atelier_theme.dart';
 import '../database/database_helper.dart';
+import '../services/app_version_service.dart';
 import '../services/backup_composition_root.dart';
 import '../services/backup_scheduler.dart';
 import '../services/backup_service.dart';
 import '../widgets/drive_backup_section.dart';
-import '../widgets/tb_snackbar.dart';
+// import '../widgets/tb_snackbar.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, this.backupCubit});
+  const SettingsScreen({
+    super.key,
+    this.backupCubit,
+    this.databaseHelper,
+    this.appVersionService,
+  });
 
   final BackupCubit? backupCubit;
+  final DatabaseHelper? databaseHelper;
+  final AppVersionService? appVersionService;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   final BackupService _backupService = BackupService();
   late final BackupCubit _backupCubit;
   late final bool _ownsBackupCubit;
@@ -40,10 +49,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loadingStats = true;
   String? _busyMessage;
   DateTime? _lastBackupDate;
+  String _appVersion = '';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.backupCubit != null) {
       _backupCubit = widget.backupCubit!;
       _ownsBackupCubit = false;
@@ -60,6 +71,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         scheduler: scheduler,
         engine: composition.engine,
         authService: composition.authService,
+        notificationService: composition.notificationService,
         logger: composition.logger,
         onClose: composition.dispose,
       )..initialize();
@@ -69,7 +81,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _backupCubit.refresh();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_ownsBackupCubit) {
       _backupCubit.close();
     }
@@ -80,9 +100,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadStatsAndBackupDate() async {
     setState(() => _loadingStats = true);
-    final db = DatabaseHelper();
+    final db = widget.databaseHelper ?? DatabaseHelper();
     final customers = await db.getAllCustomers();
-    final appDir = await getApplicationDocumentsDirectory();
+    Directory? appDir;
 
     int totalAttachments = 0;
     int totalBytes = 0;
@@ -97,6 +117,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       for (final img in imgs) {
         final relativePath = img['image_path'] as String?;
         if (relativePath != null && relativePath.isNotEmpty) {
+          appDir ??= await getApplicationDocumentsDirectory();
           final fullPath = relativePath.startsWith('/')
               ? relativePath
               : path.join(appDir.path, relativePath);
@@ -109,6 +130,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
 
     final lastBackup = await _backupService.getLastBackupDate();
+    final versionService =
+        widget.appVersionService ?? const PackageInfoAppVersionService();
+    final appVersion = await versionService.getVersion();
 
     if (mounted) {
       setState(() {
@@ -116,6 +140,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _attachmentCount = totalAttachments;
         _imageBytes = totalBytes;
         _lastBackupDate = lastBackup;
+        _appVersion = appVersion;
         _loadingStats = false;
       });
     }
@@ -123,58 +148,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ── Backup Flow (Reusing BackupService) ────────────────────────────────────
 
-  Future<void> _handleBackup() async {
-    setState(() => _busyMessage = 'Creating backup archive…');
-    try {
-      final result = await _backupService.exportBackup();
-
-      if (!mounted) return;
-      setState(() => _busyMessage = null);
-
-      if (result.success) {
-        TbSnackbar.success(context, result.message);
-        final date = await _backupService.getLastBackupDate();
-        if (mounted) setState(() => _lastBackupDate = date);
-      } else {
-        TbSnackbar.error(context, result.message);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _busyMessage = null);
-        TbSnackbar.error(context, 'Backup failed: ${e.toString()}');
-      }
-    }
-  }
+  // Future<void> _handleBackup() async {
+  //   setState(() => _busyMessage = 'Creating backup archive…');
+  //   try {
+  //     final result = await _backupService.exportBackup();
+  //
+  //     if (!mounted) return;
+  //     setState(() => _busyMessage = null);
+  //
+  //     if (result.success) {
+  //       TbSnackbar.success(context, result.message);
+  //       final date = await _backupService.getLastBackupDate();
+  //       if (mounted) setState(() => _lastBackupDate = date);
+  //     } else {
+  //       TbSnackbar.error(context, result.message);
+  //     }
+  //   } catch (e) {
+  //     if (mounted) {
+  //       setState(() => _busyMessage = null);
+  //       TbSnackbar.error(context, 'Backup failed: ${e.toString()}');
+  //     }
+  //   }
+  // }
 
   // ── Restore Flow (Reusing BackupService) ───────────────────────────────────
 
-  Future<void> _handleRestore() async {
-    final confirmed = await _confirmRestoreDialog();
-    if (!confirmed) return;
-
-    setState(() => _busyMessage = 'Restoring database & images…');
-    try {
-      final result = await _backupService.importBackup();
-
-      if (!mounted) return;
-      setState(() => _busyMessage = null);
-
-      if (result.success) {
-        TbSnackbar.success(context, result.message);
-        // Refresh customer list in Bloc
-        context.read<CustomerBloc>().add(LoadCustomers());
-        // Reload screen statistics
-        await _loadStatsAndBackupDate();
-      } else {
-        TbSnackbar.error(context, result.message);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _busyMessage = null);
-        TbSnackbar.error(context, 'Restore failed: ${e.toString()}');
-      }
-    }
-  }
+  // Future<void> _handleRestore() async {
+  //   final confirmed = await _confirmRestoreDialog();
+  //   if (!confirmed) return;
+  //
+  //   setState(() => _busyMessage = 'Restoring database & images…');
+  //   try {
+  //     final result = await _backupService.importBackup();
+  //
+  //     if (!mounted) return;
+  //     setState(() => _busyMessage = null);
+  //
+  //     if (result.success) {
+  //       TbSnackbar.success(context, result.message);
+  //       // Refresh customer list in Bloc
+  //       context.read<CustomerBloc>().add(LoadCustomers());
+  //       // Reload screen statistics
+  //       await _loadStatsAndBackupDate();
+  //     } else {
+  //       TbSnackbar.error(context, result.message);
+  //     }
+  //   } catch (e) {
+  //     if (mounted) {
+  //       setState(() => _busyMessage = null);
+  //       TbSnackbar.error(context, 'Restore failed: ${e.toString()}');
+  //     }
+  //   }
+  // }
 
   // ── Helper Formatter ───────────────────────────────────────────────────────
 
@@ -217,94 +242,94 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ── Dialogs ────────────────────────────────────────────────────────────────
 
-  Future<bool> _confirmRestoreDialog() async {
-    return await showDialog<bool>(
-          context: context,
-          builder: (ctx) => Dialog(
-            backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Theme.of(context).colorScheme.outline),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Restore Backup?',
-                    style: TextStyle(
-                      fontFamily: 'Cormorant Garamond',
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'This will overwrite customers with matching mobile numbers and append new client records. This action cannot be undone.',
-                    style: TextStyle(
-                      fontFamily: 'Satoshi',
-                      color: Colors.grey.shade400,
-                      fontSize: 14,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(
-                              color: Theme.of(context).colorScheme.outline,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                          onPressed: () => Navigator.pop(ctx, false),
-                          child: Text(
-                            'Cancel',
-                            style: TextStyle(
-                              fontFamily: 'Satoshi',
-                              color: Theme.of(context).colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AtelierTheme.brandPrimary,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                          onPressed: () => Navigator.pop(ctx, true),
-                          child: const Text(
-                            'Restore',
-                            style: TextStyle(
-                              fontFamily: 'Satoshi',
-                              color: Colors.black,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ) ??
-        false;
-  }
+  // Future<bool> _confirmRestoreDialog() async {
+  //   return await showDialog<bool>(
+  //         context: context,
+  //         builder: (ctx) => Dialog(
+  //           backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
+  //           shape: RoundedRectangleBorder(
+  //             borderRadius: BorderRadius.circular(16),
+  //             side: BorderSide(color: Theme.of(context).colorScheme.outline),
+  //           ),
+  //           child: Padding(
+  //             padding: const EdgeInsets.all(24),
+  //             child: Column(
+  //               mainAxisSize: MainAxisSize.min,
+  //               crossAxisAlignment: CrossAxisAlignment.start,
+  //               children: [
+  //                 Text(
+  //                   'Restore Backup?',
+  //                   style: TextStyle(
+  //                     fontFamily: 'Cormorant Garamond',
+  //                     fontSize: 24,
+  //                     fontWeight: FontWeight.bold,
+  //                     color: Theme.of(context).colorScheme.onSurface,
+  //                   ),
+  //                 ),
+  //                 const SizedBox(height: 8),
+  //                 Text(
+  //                   'This will overwrite customers with matching mobile numbers and append new client records. This action cannot be undone.',
+  //                   style: TextStyle(
+  //                     fontFamily: 'Satoshi',
+  //                     color: Colors.grey.shade400,
+  //                     fontSize: 14,
+  //                     height: 1.4,
+  //                   ),
+  //                 ),
+  //                 const SizedBox(height: 24),
+  //                 Row(
+  //                   children: [
+  //                     Expanded(
+  //                       child: OutlinedButton(
+  //                         style: OutlinedButton.styleFrom(
+  //                           side: BorderSide(
+  //                             color: Theme.of(context).colorScheme.outline,
+  //                           ),
+  //                           shape: RoundedRectangleBorder(
+  //                             borderRadius: BorderRadius.circular(999),
+  //                           ),
+  //                           padding: const EdgeInsets.symmetric(vertical: 12),
+  //                         ),
+  //                         onPressed: () => Navigator.pop(ctx, false),
+  //                         child: Text(
+  //                           'Cancel',
+  //                           style: TextStyle(
+  //                             fontFamily: 'Satoshi',
+  //                             color: Theme.of(context).colorScheme.onSurface,
+  //                           ),
+  //                         ),
+  //                       ),
+  //                     ),
+  //                     const SizedBox(width: 12),
+  //                     Expanded(
+  //                       child: ElevatedButton(
+  //                         style: ElevatedButton.styleFrom(
+  //                           backgroundColor: AtelierTheme.brandPrimary,
+  //                           shape: RoundedRectangleBorder(
+  //                             borderRadius: BorderRadius.circular(999),
+  //                           ),
+  //                           padding: const EdgeInsets.symmetric(vertical: 12),
+  //                         ),
+  //                         onPressed: () => Navigator.pop(ctx, true),
+  //                         child: const Text(
+  //                           'Restore',
+  //                           style: TextStyle(
+  //                             fontFamily: 'Satoshi',
+  //                             color: Colors.black,
+  //                             fontWeight: FontWeight.bold,
+  //                           ),
+  //                         ),
+  //                       ),
+  //                     ),
+  //                   ],
+  //                 ),
+  //               ],
+  //             ),
+  //           ),
+  //         ),
+  //       ) ??
+  //       false;
+  // }
 
   void _showAboutDialog() {
     showDialog(
@@ -341,7 +366,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 20),
               Text(
-                'All client measurement data and attachments remain 100% private on your device. Backups are compiled into local .zip archives.',
+                'All client measurement records and photos stay privately on your device so Atelier works completely offline. You can optionally connect your Google Account to store automatic backups in your private Google Drive app folder and restore them anytime.',
                 style: TextStyle(
                   fontFamily: 'Satoshi',
                   fontSize: 14,
@@ -351,7 +376,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 24),
               Text(
-                'Version 2.0.1 ',
+                _appVersion.isNotEmpty ? 'Version $_appVersion' : 'Version',
                 style: TextStyle(
                   fontFamily: 'Satoshi',
                   fontSize: 12,
@@ -397,8 +422,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             const SizedBox(height: 32),
                             const DriveBackupSection(),
                             const SizedBox(height: 32),
-                            _buildDataSection(),
-                            const SizedBox(height: 32),
+                            // _buildDataSection(),
+                            // const SizedBox(height: 32),
                             ThemeSelector(),
                             const SizedBox(height: 32),
                             _buildAboutSection(),
@@ -412,7 +437,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 // Busy Overlay during Export/Import
                 if (_busyMessage != null)
                   Container(
-                    color: Colors.black.withOpacity(0.65),
+                    color: Colors.black.withValues(alpha: 0.65),
                     child: Center(
                       child: Container(
                         padding: const EdgeInsets.symmetric(
@@ -537,27 +562,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildDataSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildSectionHeader('DATA MANAGEMENT'),
-        const SizedBox(height: 8),
-        _SettingRow(
-          icon: LucideIcons.cloud_upload,
-          label: 'Export Backup',
-          hint: 'Compress records & photos into a .zip file',
-          onTap: _handleBackup,
-        ),
-        _SettingRow(
-          icon: LucideIcons.cloud_download,
-          label: 'Restore Backup',
-          hint: 'Import customer records from a .zip backup',
-          onTap: _handleRestore,
-        ),
-      ],
-    );
-  }
+  // Widget _buildDataSection() {
+  //   return Column(
+  //     crossAxisAlignment: CrossAxisAlignment.start,
+  //     children: [
+  //       _buildSectionHeader('DATA MANAGEMENT'),
+  //       const SizedBox(height: 8),
+  //       _SettingRow(
+  //         icon: LucideIcons.cloud_upload,
+  //         label: 'Export Backup',
+  //         hint: 'Compress records & photos into a .zip file',
+  //         onTap: _handleBackup,
+  //       ),
+  //       _SettingRow(
+  //         icon: LucideIcons.cloud_download,
+  //         label: 'Restore Backup',
+  //         hint: 'Import customer records from a .zip backup',
+  //         onTap: _handleRestore,
+  //       ),
+  //     ],
+  //   );
+  // }
 
   Widget _buildAboutSection() {
     return Column(
@@ -585,7 +610,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               Text(
-                '2.0.1',
+                _appVersion.isNotEmpty ? _appVersion : '—',
                 style: TextStyle(
                   fontFamily: 'Satoshi',
                   fontSize: 13,
@@ -651,7 +676,7 @@ class _StatRow extends StatelessWidget {
                     fontSize: 12,
                     color: Theme.of(
                       context,
-                    ).colorScheme.onSurface.withOpacity(0.8),
+                    ).colorScheme.onSurface.withValues(alpha: 0.8),
                   )
                 : TextStyle(
                     fontFamily: 'Cormorant Garamond',

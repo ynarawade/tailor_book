@@ -15,11 +15,12 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.udyojak.atlier"
+    namespace = "com.udyojak.atelier"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
@@ -29,10 +30,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.udyojak.atlier"
+        applicationId = "com.udyojak.atelier"
 
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
+        multiDexEnabled = true
 
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -56,4 +58,8 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

@@ -67,8 +67,8 @@ class _FullScreenGalleryState extends State<FullScreenGallery> {
       final position = _doubleTapDetails?.localPosition;
       if (position != null) {
         _transformationController.value = Matrix4.identity()
-          ..translate(-position.dx * 1.5, -position.dy * 1.5)
-          ..scale(2.5);
+          ..translateByDouble(-position.dx * 1.5, -position.dy * 1.5, 0.0, 1.0)
+          ..scaleByDouble(2.5, 2.5, 1.0, 1.0);
       }
     }
   }

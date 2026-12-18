@@ -1,11 +1,13 @@
 import '../core/utils/app_logger.dart';
 import '../database/database_helper.dart';
 import 'backup_engine.dart';
+import 'backup_notification_service.dart';
 import 'backup_settings_repository.dart';
 import 'backup_snapshot_serializer.dart';
 import 'change_tracker.dart';
 import 'drive_backup_storage.dart';
 import 'google_auth_service.dart';
+import 'restore_engine.dart';
 
 /// Wired backup service graph shared between the foreground app and background
 /// WorkManager tasks.
@@ -28,6 +30,12 @@ class BackupComposition {
   /// Incremental backup engine.
   final BackupEngine engine;
 
+  /// Google Drive restore engine.
+  final RestoreEngine restoreEngine;
+
+  /// Local backup/restore notification service.
+  final BackupNotificationService notificationService;
+
   /// Creates a [BackupComposition].
   const BackupComposition({
     required this.logger,
@@ -36,11 +44,14 @@ class BackupComposition {
     required this.authService,
     required this.storage,
     required this.engine,
+    required this.restoreEngine,
+    required this.notificationService,
   });
 
   /// Releases streams and HTTP client resources held by this composition.
   Future<void> dispose() async {
     await engine.dispose();
+    await restoreEngine.dispose();
     storage.dispose();
     await settingsRepository.dispose();
   }
@@ -60,12 +71,26 @@ BackupComposition createBackupComposition({
     tokenProvider: authService,
     logger: logger,
   );
+  final db = DatabaseHelper();
+  const serializer = BackupSnapshotSerializer();
+  final notificationService = LocalBackupNotificationService(logger: logger);
+
   final engine = BackupEngine(
     storage: storage,
-    serializer: const BackupSnapshotSerializer(),
-    database: SqfliteBackupDatabaseAccess(DatabaseHelper()),
+    serializer: serializer,
+    database: SqfliteBackupDatabaseAccess(db),
     changeTracker: changeTracker,
     settingsRepository: settingsRepository,
+    notificationService: notificationService,
+    logger: logger,
+  );
+  final restoreEngine = RestoreEngine(
+    storage: storage,
+    serializer: serializer,
+    database: SqfliteRestoreDatabaseAccess(db),
+    changeTracker: changeTracker,
+    settingsRepository: settingsRepository,
+    notificationService: notificationService,
     logger: logger,
   );
 
@@ -76,5 +101,7 @@ BackupComposition createBackupComposition({
     authService: authService,
     storage: storage,
     engine: engine,
+    restoreEngine: restoreEngine,
+    notificationService: notificationService,
   );
 }

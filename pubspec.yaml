@@ -5,7 +5,7 @@ description: "A professional tailor management app for managing customers and th
 publish_to: "none"
 
 # App version - updated to 2.1.0
-version: 2.0.1+2
+version: 2.6.1+2
 
 environment:
   sdk: ^3.9.2
@@ -44,6 +44,8 @@ dependencies:
   # Auth & Background Work
   google_sign_in: ^7.2.0
   workmanager: ^0.10.10
+  package_info_plus: ^9.0.1
+  flutter_local_notifications: ^19.5.0
 
 dev_dependencies:
   flutter_test:
@@ -52,6 +54,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  assets:
+    - assets/images/empty_atelier.png
 
   fonts:
     - family: Satoshi

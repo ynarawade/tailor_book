@@ -7,6 +7,7 @@ import '../models/backup_engine_types.dart';
 import '../models/backup_settings.dart';
 import '../services/backup_engine.dart';
 import '../services/backup_failures.dart';
+import '../services/backup_notification_service.dart';
 import '../services/backup_scheduler.dart';
 import '../services/backup_settings_repository.dart';
 import '../services/google_auth_service.dart';
@@ -19,6 +20,7 @@ class BackupCubit extends Cubit<BackupState> {
   final BackupScheduler _scheduler;
   final BackupEngine _engine;
   final DriveAuthService _authService;
+  final BackupNotificationService? _notificationService;
   final AppLogger _logger;
   final Future<void> Function()? _onClose;
 
@@ -32,12 +34,14 @@ class BackupCubit extends Cubit<BackupState> {
     required BackupScheduler scheduler,
     required BackupEngine engine,
     required DriveAuthService authService,
+    BackupNotificationService? notificationService,
     AppLogger logger = const DebugAppLogger(),
     Future<void> Function()? onClose,
   })  : _settingsRepository = settingsRepository,
         _scheduler = scheduler,
         _engine = engine,
         _authService = authService,
+        _notificationService = notificationService,
         _logger = logger,
         _onClose = onClose,
         super(const BackupState());
@@ -85,8 +89,14 @@ class BackupCubit extends Cubit<BackupState> {
     try {
       final user = await _authService.signIn();
       final current = await _settingsRepository.load();
+      final nextFrequency = (current.googleAccountEmail == null &&
+              current.frequency == BackupFrequency.off)
+          ? BackupFrequency.daily
+          : current.frequency;
       final updated = current.copyWith(
+        frequency: nextFrequency,
         googleAccountEmail: user.email,
+        googleAccountPhotoUrl: user.photoUrl,
         lastError: null,
       );
       await _settingsRepository.save(updated);
@@ -151,6 +161,7 @@ class BackupCubit extends Cubit<BackupState> {
       final updated = current.copyWith(
         frequency: BackupFrequency.off,
         googleAccountEmail: null,
+        googleAccountPhotoUrl: null,
         lastError: null,
       );
       await _settingsRepository.save(updated);
@@ -199,6 +210,10 @@ class BackupCubit extends Cubit<BackupState> {
     final current = await _settingsRepository.load();
     if (current.frequency == frequency) return;
 
+    if (frequency != BackupFrequency.off) {
+      await _notificationService?.requestPermissionIfNeeded();
+    }
+
     final updated = current.copyWith(frequency: frequency);
     await _settingsRepository.save(updated);
     await _scheduler.apply(updated);
@@ -222,9 +237,40 @@ class BackupCubit extends Cubit<BackupState> {
     }
   }
 
-  /// Triggers an immediate Drive backup via [BackupEngine].
+  /// Reloads persisted settings (e.g. after background WorkManager finishes).
+  Future<void> refresh() async {
+    final settings = await _settingsRepository.load();
+    if (!isClosed) {
+      emit(
+        state.copyWith(
+          settings: settings,
+          isLoading: false,
+        ),
+      );
+    }
+  }
+
+  /// Triggers an immediate Drive backup—via WorkManager on Android so it
+  /// survives closing the app, or directly via [BackupEngine] off Android.
   Future<void> backupNow() async {
     if (state.isBackingUp) return;
+
+    await _notificationService?.requestPermissionIfNeeded();
+
+    if (await _scheduler.enqueueManualBackup()) {
+      if (!isClosed) {
+        emit(
+          state.copyWith(
+            authRequired: false,
+            feedback: _nextFeedback(
+              BackupFeedbackType.info,
+              'Backup started in background. Check notifications for progress.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
 
     emit(
       state.copyWith(

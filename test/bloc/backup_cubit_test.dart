@@ -83,6 +83,7 @@ class _InMemoryChangeTracker implements ChangeTracker {
 
 class _FakeWorkmanagerClient implements WorkmanagerClient {
   final List<BackupFrequency?> appliedEvents = [];
+  final List<String> oneOffTaskNames = [];
 
   @override
   Future<void> initialize(
@@ -115,7 +116,9 @@ class _FakeWorkmanagerClient implements WorkmanagerClient {
     ExistingWorkPolicy? existingWorkPolicy,
     BackoffPolicy? backoffPolicy,
     Duration? backoffPolicyDelay,
-  }) async {}
+  }) async {
+    oneOffTaskNames.add(taskName);
+  }
 
   @override
   Future<void> cancelByUniqueName(String uniqueName) async {
@@ -127,6 +130,7 @@ class _FakeDriveAuthService implements DriveAuthService {
   GoogleAuthUser userToReturn = const GoogleAuthUser(
     id: 'u-1',
     email: 'atelier@example.com',
+    photoUrl: 'https://example.com/avatar.png',
   );
   Object? signInError;
   int signOutCalls = 0;
@@ -228,12 +232,16 @@ void main() {
       expect(cubit.state.settings.wifiOnly, isFalse);
     });
 
-    test('signIn saves googleAccountEmail and clears authRequired', () async {
+    test('signIn saves googleAccountEmail and photoUrl and clears authRequired', () async {
       await cubit.initialize();
 
       await cubit.signIn();
 
       expect(cubit.state.settings.googleAccountEmail, 'atelier@example.com');
+      expect(
+        cubit.state.settings.googleAccountPhotoUrl,
+        'https://example.com/avatar.png',
+      );
       expect(cubit.state.authRequired, isFalse);
       expect(cubit.state.feedback?.type, BackupFeedbackType.success);
     });
@@ -248,11 +256,12 @@ void main() {
       expect(cubit.state.feedback?.type, BackupFeedbackType.error);
     });
 
-    test('signOut clears email, disables frequency, and cancels schedule', () async {
+    test('signOut clears email, photoUrl, disables frequency, and cancels schedule', () async {
       await settingsRepo.save(
         const BackupSettings(
           frequency: BackupFrequency.daily,
           googleAccountEmail: 'atelier@example.com',
+          googleAccountPhotoUrl: 'https://example.com/avatar.png',
         ),
       );
       await cubit.initialize();
@@ -261,6 +270,7 @@ void main() {
 
       expect(authService.signOutCalls, 1);
       expect(cubit.state.settings.googleAccountEmail, isNull);
+      expect(cubit.state.settings.googleAccountPhotoUrl, isNull);
       expect(cubit.state.settings.frequency, BackupFrequency.off);
       expect(workmanager.appliedEvents, contains(BackupFrequency.off));
     });
@@ -277,11 +287,40 @@ void main() {
       expect(workmanager.appliedEvents.last, BackupFrequency.weekly);
     });
 
-    test('backupNow streams progress and updates state on success', () async {
+    test('backupNow enqueues WorkManager task on Android', () async {
       await cubit.initialize();
+
+      await cubit.backupNow();
+
+      expect(
+        workmanager.oneOffTaskNames,
+        [BackupScheduler.manualBackupTaskName],
+      );
+      expect(cubit.state.isBackingUp, isFalse);
+      expect(cubit.state.feedback?.type, BackupFeedbackType.info);
+    });
+
+    test('backupNow streams progress and updates state on success off Android', () async {
+      final nonAndroidScheduler = BackupScheduler(
+        workmanager: workmanager,
+        settingsRepository: settingsRepo,
+        changeTracker: changeTracker,
+        isAndroid: false,
+        logger: _FakeAppLogger(),
+      );
+      final foregroundCubit = BackupCubit(
+        settingsRepository: settingsRepo,
+        scheduler: nonAndroidScheduler,
+        engine: engine,
+        authService: authService,
+        logger: _FakeAppLogger(),
+      );
+      addTearDown(foregroundCubit.close);
+
+      await foregroundCubit.initialize();
       final completedAt = DateTime(2026, 12, 14, 18, 15);
       final observedProgress = <BackupProgress?>[];
-      final sub = cubit.stream.listen((s) => observedProgress.add(s.progress));
+      final sub = foregroundCubit.stream.listen((s) => observedProgress.add(s.progress));
 
       engine.onRun = (force) async {
         expect(force, isTrue);
@@ -302,13 +341,13 @@ void main() {
         );
       };
 
-      await cubit.backupNow();
+      await foregroundCubit.backupNow();
       await sub.cancel();
 
-      expect(cubit.state.isBackingUp, isFalse);
-      expect(cubit.state.progress, isNull);
-      expect(cubit.state.settings.lastBackupAt, completedAt);
-      expect(cubit.state.feedback?.type, BackupFeedbackType.success);
+      expect(foregroundCubit.state.isBackingUp, isFalse);
+      expect(foregroundCubit.state.progress, isNull);
+      expect(foregroundCubit.state.settings.lastBackupAt, completedAt);
+      expect(foregroundCubit.state.feedback?.type, BackupFeedbackType.success);
       expect(
         observedProgress.any(
           (p) => p?.stage == BackupStage.uploadingImages && p?.completedItems == 1,
@@ -317,15 +356,31 @@ void main() {
       );
     });
 
-    test('backupNow sets authRequired when engine returns BackupAuthRequired', () async {
-      await cubit.initialize();
+    test('backupNow sets authRequired when engine returns BackupAuthRequired off Android', () async {
+      final nonAndroidScheduler = BackupScheduler(
+        workmanager: workmanager,
+        settingsRepository: settingsRepo,
+        changeTracker: changeTracker,
+        isAndroid: false,
+        logger: _FakeAppLogger(),
+      );
+      final foregroundCubit = BackupCubit(
+        settingsRepository: settingsRepo,
+        scheduler: nonAndroidScheduler,
+        engine: engine,
+        authService: authService,
+        logger: _FakeAppLogger(),
+      );
+      addTearDown(foregroundCubit.close);
+
+      await foregroundCubit.initialize();
       engine.onRun = (_) async => const BackupAuthRequired('Session expired');
 
-      await cubit.backupNow();
+      await foregroundCubit.backupNow();
 
-      expect(cubit.state.isBackingUp, isFalse);
-      expect(cubit.state.authRequired, isTrue);
-      expect(cubit.state.feedback?.message, 'Session expired');
+      expect(foregroundCubit.state.isBackingUp, isFalse);
+      expect(foregroundCubit.state.authRequired, isTrue);
+      expect(foregroundCubit.state.feedback?.message, 'Session expired');
     });
   });
 }

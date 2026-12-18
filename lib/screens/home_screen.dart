@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
+import '../bloc/background_restore_cubit.dart';
+import '../bloc/background_restore_state.dart';
 import '../bloc/customer_bloc.dart';
 import '../bloc/customer_event.dart';
 import '../bloc/customer_state.dart';
 import '../core/theme/atelier_theme.dart';
-import '../core/utils/phoneFormatter.dart';
+import '../core/utils/phone_formatter.dart';
 import '../models/customer.dart';
+import '../widgets/restore_progress_banner.dart';
 import '../widgets/tb_snackbar.dart';
 import 'add_customer_screen.dart';
 import 'customer_details_screen.dart';
@@ -58,7 +61,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    BackgroundRestoreCubit? backgroundRestoreCubit;
+    try {
+      backgroundRestoreCubit = context.read<BackgroundRestoreCubit>();
+    } catch (_) {
+      backgroundRestoreCubit = null;
+    }
+
+    final scaffold = Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       body: SafeArea(
         child: Stack(
@@ -67,6 +77,7 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildHeader(),
+                const RestoreProgressBanner(),
                 _buildSearchBar(),
                 Expanded(child: _buildList()),
               ],
@@ -75,6 +86,18 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ),
+    );
+
+    if (backgroundRestoreCubit == null) {
+      return scaffold;
+    }
+
+    return BlocListener<BackgroundRestoreCubit, BackgroundRestoreState>(
+      bloc: backgroundRestoreCubit,
+      listenWhen: (previous, current) =>
+          previous.isRestoring && !current.isRestoring,
+      listener: (context, _) => _refreshList(),
+      child: scaffold,
     );
   }
 
@@ -312,16 +335,17 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildEmptyState() {
     final isSearching = _searchController.text.isNotEmpty;
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32.0),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 16.0),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (!isSearching) ...[
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: Image.network(
-                  'https://images.pexels.com/photos/7147459/pexels-photo-7147459.jpeg',
+                child: Image.asset(
+                  'assets/images/empty_atelier.png',
                   height: 220,
                   width: 220,
                   fit: BoxFit.cover,
@@ -352,7 +376,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Add your first client to begin your digital client book.',
+                'Add your first client to record measurements and reference photos—stored offline on your device and ready to back up to Google Drive.',
                 textAlign: TextAlign.center,
                 style: AtelierTheme.textFont(
                   color: Colors.grey.shade500,

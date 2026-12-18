@@ -18,6 +18,44 @@ class DriveBackupSection extends StatelessWidget {
   /// Creates a [DriveBackupSection].
   const DriveBackupSection({super.key});
 
+  Future<void> _handleSignOut(BuildContext context, BackupCubit cubit) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  color: AtelierTheme.brandPrimary,
+                  strokeWidth: 2.5,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Text(
+                'Signing out…',
+                style: AtelierTheme.textFont(
+                  fontSize: 15,
+                  color: Theme.of(dialogContext).colorScheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    try {
+      await cubit.signOut();
+    } finally {
+      if (navigator.mounted) navigator.pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocConsumer<BackupCubit, BackupState>(
@@ -81,9 +119,10 @@ class DriveBackupSection extends StatelessWidget {
                       children: [
                         _GoogleAccountRow(
                           email: state.settings.googleAccountEmail,
+                          photoUrl: state.settings.googleAccountPhotoUrl,
                           isBusy: state.isSigningIn || state.isBackingUp,
                           onSignIn: cubit.signIn,
-                          onSignOut: cubit.signOut,
+                          onSignOut: () => _handleSignOut(context, cubit),
                         ),
                         Divider(height: 1, color: colorScheme.outline),
                         _FrequencySelectorRow(
@@ -186,12 +225,14 @@ class _AuthRequiredBanner extends StatelessWidget {
 class _GoogleAccountRow extends StatelessWidget {
   const _GoogleAccountRow({
     required this.email,
+    required this.photoUrl,
     required this.isBusy,
     required this.onSignIn,
     required this.onSignOut,
   });
 
   final String? email;
+  final String? photoUrl;
   final bool isBusy;
   final VoidCallback onSignIn;
   final VoidCallback onSignOut;
@@ -206,7 +247,7 @@ class _GoogleAccountRow extends StatelessWidget {
       child: Row(
         children: [
           if (isSignedIn)
-            TbAvatar(name: email!, radius: 16)
+            _GoogleAccountAvatar(email: email!, photoUrl: photoUrl)
           else
             Icon(
               LucideIcons.cloud,
@@ -265,7 +306,7 @@ class _GoogleAccountRow extends StatelessWidget {
               onPressed: isBusy ? null : onSignIn,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AtelierTheme.brandPrimary,
-                foregroundColor: Colors.black,
+                foregroundColor: Colors.white,
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(999),
@@ -280,11 +321,39 @@ class _GoogleAccountRow extends StatelessWidget {
                 style: AtelierTheme.textFont(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
-                  color: Colors.black,
+                  color: Colors.white,
                 ),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _GoogleAccountAvatar extends StatelessWidget {
+  const _GoogleAccountAvatar({
+    required this.email,
+    required this.photoUrl,
+  });
+
+  final String email;
+  final String? photoUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmedUrl = photoUrl?.trim();
+    if (trimmedUrl == null || trimmedUrl.isEmpty) {
+      return TbAvatar(name: email, radius: 16);
+    }
+
+    return ClipOval(
+      child: Image.network(
+        trimmedUrl,
+        width: 32,
+        height: 32,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => TbAvatar(name: email, radius: 16),
       ),
     );
   }
@@ -352,7 +421,7 @@ class _FrequencySelectorRow extends StatelessWidget {
                 }),
                 foregroundColor: WidgetStateProperty.resolveWith((states) {
                   if (states.contains(WidgetState.selected)) {
-                    return Colors.black;
+                    return Colors.white;
                   }
                   return colorScheme.onSurface;
                 }),
@@ -504,7 +573,7 @@ class _BackupActionArea extends StatelessWidget {
               onPressed: isBackingUp ? null : onBackupNow,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AtelierTheme.brandPrimary,
-                foregroundColor: Colors.black,
+                foregroundColor: Colors.white,
                 disabledBackgroundColor:
                     AtelierTheme.brandPrimary.withValues(alpha: 0.45),
                 elevation: 0,
@@ -519,7 +588,7 @@ class _BackupActionArea extends StatelessWidget {
                       height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: Colors.black,
+                        color: Colors.white,
                       ),
                     )
                   : const Icon(LucideIcons.cloud_upload, size: 18),
@@ -528,7 +597,7 @@ class _BackupActionArea extends StatelessWidget {
                 style: AtelierTheme.textFont(
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
-                  color: Colors.black,
+                  color: Colors.white,
                 ),
               ),
             ),

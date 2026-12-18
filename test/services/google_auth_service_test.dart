@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:atelier/core/config/google_auth_config.dart';
 import 'package:atelier/core/utils/app_logger.dart';
 import 'package:atelier/services/backup_failures.dart';
 import 'package:atelier/services/google_auth_service.dart';
@@ -21,6 +22,8 @@ class _FakeAppLogger implements AppLogger {
 
 class _FakeGoogleSignInAdapter implements GoogleSignInAdapter {
   int initCalls = 0;
+  String? lastClientId;
+  String? lastServerClientId;
   int authenticateCalls = 0;
   int signOutCalls = 0;
   final List<List<String>> requestedSilentScopes = [];
@@ -36,6 +39,7 @@ class _FakeGoogleSignInAdapter implements GoogleSignInAdapter {
     id: 'user-1',
     email: 'tailor@example.com',
     displayName: 'Master Tailor',
+    photoUrl: 'https://example.com/avatar.png',
   );
   String? silentTokenToReturn;
   String interactiveTokenToReturn = 'interactive-token';
@@ -43,6 +47,8 @@ class _FakeGoogleSignInAdapter implements GoogleSignInAdapter {
   @override
   Future<void> initialize({String? clientId, String? serverClientId}) async {
     initCalls++;
+    lastClientId = clientId;
+    lastServerClientId = serverClientId;
     if (initError != null) {
       throw initError!;
     }
@@ -115,8 +121,10 @@ void main() {
       final user = await authService.signIn();
 
       expect(user.email, 'tailor@example.com');
+      expect(user.photoUrl, 'https://example.com/avatar.png');
       expect(authService.currentUser, user);
       expect(adapter.initCalls, 1);
+      expect(adapter.lastServerClientId, GoogleAuthConfig.serverClientId);
       expect(adapter.authenticateCalls, 1);
       expect(
         adapter.requestedSilentScopes.single,

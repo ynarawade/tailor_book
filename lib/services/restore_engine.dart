@@ -15,6 +15,7 @@ import '../models/restore_types.dart';
 import 'backup_engine.dart';
 import 'backup_failures.dart';
 import 'backup_image_path_resolver.dart';
+import 'backup_notification_service.dart';
 import 'backup_settings_repository.dart';
 import 'backup_snapshot_serializer.dart';
 import 'backup_storage.dart';
@@ -112,6 +113,7 @@ class RestoreEngine {
   final BackupSettingsRepository? _settingsRepository;
   final Future<Directory> Function() _documentsDirectoryProvider;
   final BackupImagePathResolver _pathResolver;
+  final BackupNotificationService? _notificationService;
   final AppLogger _logger;
 
   final StreamController<RestoreImageProgress> _imageProgressController =
@@ -126,6 +128,7 @@ class RestoreEngine {
     BackupSettingsRepository? settingsRepository,
     Future<Directory> Function()? documentsDirectoryProvider,
     BackupImagePathResolver pathResolver = const BackupImagePathResolver(),
+    BackupNotificationService? notificationService,
     AppLogger logger = const DebugAppLogger(),
   })  : _storage = storage,
         _serializer = serializer,
@@ -135,6 +138,7 @@ class RestoreEngine {
         _documentsDirectoryProvider =
             documentsDirectoryProvider ?? getApplicationDocumentsDirectory,
         _pathResolver = pathResolver,
+        _notificationService = notificationService,
         _logger = logger;
 
   /// Broadcast stream of progress updates emitted by [downloadImages].
@@ -169,70 +173,89 @@ class RestoreEngine {
       throw const NonEmptyDatabaseException();
     }
 
-    final snapshot = await _downloadSnapshotIfPresent();
-    if (snapshot == null) {
-      throw const BackupFileNotFoundException(BackupEngine.snapshotFileName);
-    }
-
-    if (snapshot.version > BackupSnapshotSerializer.currentVersion) {
-      throw FormatException(
-        'Unsupported backup schema version: ${snapshot.version}',
-      );
-    }
-
-    var insertedImages = 0;
-    await _database.transaction((txn) async {
-      for (final customer in snapshot.customers) {
-        await txn.insertCustomer(<String, dynamic>{
-          'id': customer.id,
-          'name': customer.name,
-          'mobile_number': customer.mobileNumber,
-          'created_at': customer.createdAt,
-        });
-
-        for (final image in customer.images) {
-          final relativePath = _pathResolver.relativeImagePath(
-            customerId: customer.id,
-            fileName: image.fileName,
-          );
-          await txn.insertImage(
-            _serializer.toImageRow(
-              image,
-              customerId: customer.id,
-              relativeImagePath: relativePath,
-            ),
-          );
-          insertedImages++;
-        }
-      }
-    });
-
-    if (insertedImages == 0) {
-      final documentsDir = await _documentsDirectoryProvider();
-      await _writeLocalManifest(
-        documentsDir,
-        const BackupManifest.empty(),
-      );
-    }
-
-    if (_changeTracker != null) {
-      await _changeTracker.clearDirty();
-    }
-    if (_settingsRepository != null) {
-      final current = await _settingsRepository.load();
-      await _settingsRepository.save(
-        current.copyWith(
-          lastBackupAt: snapshot.exportedAt,
-          lastError: null,
-        ),
-      );
-    }
-
-    return RestoreDbResult(
-      customerCount: snapshot.customers.length,
-      imageCount: insertedImages,
-      exportedAt: snapshot.exportedAt,
+    await _notificationService?.showRestoreProgress(
+      completed: 0,
+      total: 0,
+      subtitle: 'Restoring client records…',
     );
+
+    try {
+      final snapshot = await _downloadSnapshotIfPresent();
+      if (snapshot == null) {
+        throw const BackupFileNotFoundException(BackupEngine.snapshotFileName);
+      }
+
+      if (snapshot.version > BackupSnapshotSerializer.currentVersion) {
+        throw FormatException(
+          'Unsupported backup schema version: ${snapshot.version}',
+        );
+      }
+
+      var insertedImages = 0;
+      await _database.transaction((txn) async {
+        for (final customer in snapshot.customers) {
+          await txn.insertCustomer(<String, dynamic>{
+            'id': customer.id,
+            'name': customer.name,
+            'mobile_number': customer.mobileNumber,
+            'created_at': customer.createdAt,
+          });
+
+          for (final image in customer.images) {
+            final relativePath = _pathResolver.relativeImagePath(
+              customerId: customer.id,
+              fileName: image.fileName,
+            );
+            await txn.insertImage(
+              _serializer.toImageRow(
+                image,
+                customerId: customer.id,
+                relativeImagePath: relativePath,
+              ),
+            );
+            insertedImages++;
+          }
+        }
+      });
+
+      if (insertedImages == 0) {
+        final documentsDir = await _documentsDirectoryProvider();
+        await _writeLocalManifest(
+          documentsDir,
+          const BackupManifest.empty(),
+        );
+      }
+
+      if (_changeTracker != null) {
+        await _changeTracker.clearDirty();
+      }
+      if (_settingsRepository != null) {
+        final current = await _settingsRepository.load();
+        await _settingsRepository.save(
+          current.copyWith(
+            lastBackupAt: snapshot.exportedAt,
+            lastError: null,
+          ),
+        );
+      }
+
+      if (insertedImages == 0) {
+        await _notificationService?.showRestoreComplete(
+          message: 'Restored ${snapshot.customers.length} client(s)',
+        );
+      }
+
+      return RestoreDbResult(
+        customerCount: snapshot.customers.length,
+        imageCount: insertedImages,
+        exportedAt: snapshot.exportedAt,
+      );
+    } catch (error) {
+      await _notificationService?.showRestoreFailed(
+        message: 'Could not restore backup',
+      );
+      rethrow;
+    }
   }
 
   /// Downloads any missing image files referenced in the local database with
@@ -294,6 +317,12 @@ class RestoreEngine {
         totalImages: totalCount,
       ),
     );
+    if (totalCount > 0 && missingImages.isNotEmpty) {
+      await _notificationService?.showRestoreProgress(
+        completed: completedCount,
+        total: totalCount,
+      );
+    }
 
     if (missingImages.isNotEmpty) {
       var nextIndex = 0;
@@ -317,6 +346,10 @@ class RestoreEngine {
                 currentImagePath: task.relativePath,
               ),
             );
+            await _notificationService?.showRestoreProgress(
+              completed: completedCount,
+              total: totalCount,
+            );
           } catch (error, stackTrace) {
             _logger.error(
               'Failed downloading restored image ${task.relativePath}',
@@ -337,11 +370,20 @@ class RestoreEngine {
       await Future.wait(List.generate(workerCount, (_) => runWorker()));
 
       if (firstError != null) {
+        await _notificationService?.showRestoreFailed(
+          message: 'Photo restore paused. Will resume automatically later.',
+        );
         Error.throwWithStackTrace(firstError!, firstStackTrace!);
       }
     }
 
     await _rebuildLocalManifest(documentsDir, allImages);
+
+    if (missingImages.isNotEmpty) {
+      await _notificationService?.showRestoreComplete(
+        message: 'Restored $totalCount photo(s)',
+      );
+    }
 
     return ImageDownloadResult(
       downloadedCount: missingImages.length,

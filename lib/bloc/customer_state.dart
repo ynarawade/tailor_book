@@ -37,7 +37,6 @@ class CustomerLoaded extends CustomerState {
     );
   }
 
-  @override
   List<Object?> get props => [
     customers,
     totalCount,

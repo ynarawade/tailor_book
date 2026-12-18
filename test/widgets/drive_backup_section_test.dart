@@ -11,6 +11,7 @@ import 'package:atelier/services/backup_settings_repository.dart';
 import 'package:atelier/services/change_tracker.dart';
 import 'package:atelier/services/google_auth_service.dart';
 import 'package:atelier/widgets/drive_backup_section.dart';
+import 'package:atelier/widgets/tb_avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,12 +113,17 @@ class _FakeWorkmanager implements WorkmanagerClient {
 }
 
 class _FakeDriveAuthService implements DriveAuthService {
-  @override
-  Future<GoogleAuthUser> signIn() async =>
-      const GoogleAuthUser(id: '1', email: 'tailor@example.com');
+  GoogleAuthUser userToReturn = const GoogleAuthUser(
+    id: '1',
+    email: 'tailor@example.com',
+  );
+  Future<void> Function()? onSignOut;
 
   @override
-  Future<void> signOut() async {}
+  Future<GoogleAuthUser> signIn() async => userToReturn;
+
+  @override
+  Future<void> signOut() => onSignOut?.call() ?? Future<void>.value();
 }
 
 class _FakeBackupEngine implements BackupEngine {
@@ -140,11 +146,13 @@ class _FakeBackupEngine implements BackupEngine {
 void main() {
   late _InMemorySettingsRepo settingsRepo;
   late _FakeBackupEngine engine;
+  late _FakeDriveAuthService authService;
   late BackupCubit cubit;
 
   setUp(() {
     settingsRepo = _InMemorySettingsRepo();
     engine = _FakeBackupEngine();
+    authService = _FakeDriveAuthService();
     cubit = BackupCubit(
       settingsRepository: settingsRepo,
       scheduler: BackupScheduler(
@@ -155,7 +163,7 @@ void main() {
         logger: _FakeAppLogger(),
       ),
       engine: engine,
-      authService: _FakeDriveAuthService(),
+      authService: authService,
       logger: _FakeAppLogger(),
     );
   });
@@ -251,5 +259,78 @@ void main() {
 
     expect(find.text('Sign in again'), findsNothing);
     expect(find.text('tailor@example.com'), findsOneWidget);
+  });
+
+  testWidgets('renders real Google avatar when photoUrl is set and white button text', (tester) async {
+    await settingsRepo.save(
+      const BackupSettings(
+        frequency: BackupFrequency.daily,
+        googleAccountEmail: 'tailor@example.com',
+        googleAccountPhotoUrl: 'https://example.com/avatar.png',
+      ),
+    );
+    await cubit.initialize();
+    await tester.pumpWidget(buildSubject());
+    await tester.pump();
+
+    final avatarFinder = find.byType(Image);
+    expect(avatarFinder, findsOneWidget);
+    final imageWidget = tester.widget<Image>(avatarFinder);
+    expect(
+      (imageWidget.image as NetworkImage).url,
+      'https://example.com/avatar.png',
+    );
+
+    final backupNowText = tester.widget<Text>(find.text('Back up now'));
+    expect(backupNowText.style?.color, Colors.white);
+
+    final segmented = tester.widget<SegmentedButton<BackupFrequency>>(
+      find.byType(SegmentedButton<BackupFrequency>),
+    );
+    final selectedForeground = segmented.style?.foregroundColor?.resolve(
+      {WidgetState.selected},
+    );
+    expect(selectedForeground, Colors.white);
+  });
+
+  testWidgets('falls back to TbAvatar when signed in without photoUrl', (tester) async {
+    await settingsRepo.save(
+      const BackupSettings(
+        googleAccountEmail: 'tailor@example.com',
+      ),
+    );
+    await cubit.initialize();
+    await tester.pumpWidget(buildSubject());
+    await tester.pump();
+
+    expect(find.byType(TbAvatar), findsOneWidget);
+    final signInCheck = await settingsRepo.load();
+    expect(signInCheck.googleAccountPhotoUrl, isNull);
+  });
+
+  testWidgets('shows loading dialog while signing out and closes it when done', (tester) async {
+    await settingsRepo.save(
+      const BackupSettings(googleAccountEmail: 'tailor@example.com'),
+    );
+    final signOutCompleter = Completer<void>();
+    authService.onSignOut = () => signOutCompleter.future;
+
+    await cubit.initialize();
+    await tester.pumpWidget(buildSubject());
+    await tester.pump();
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pump();
+
+    expect(find.text('Signing out…'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    signOutCompleter.complete();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Signing out…'), findsNothing);
+    expect(find.text('Not signed in'), findsOneWidget);
   });
 }

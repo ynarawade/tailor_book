@@ -168,10 +168,12 @@ class _FakeBackupEngine implements BackupEngine {
   BackupOutcome? outcomeToReturn;
   Object? errorToThrow;
   int runCalls = 0;
+  bool? lastForce;
 
   @override
   Future<BackupOutcome> run({bool force = false}) async {
     runCalls++;
+    lastForce = force;
     if (errorToThrow != null) {
       throw errorToThrow!;
     }
@@ -275,10 +277,21 @@ void main() {
   });
 
   group('BackupScheduler.runIfOverdue', () {
-    test('does not enqueue when frequency is off or data is clean', () async {
+    test('does not enqueue when frequency is off, email is null, or data is clean', () async {
       await changeTracker.markDirty();
       await settingsRepo.save(
-        const BackupSettings(frequency: BackupFrequency.off),
+        const BackupSettings(
+          frequency: BackupFrequency.off,
+          googleAccountEmail: 'tailor@example.com',
+        ),
+      );
+      expect(await scheduler.runIfOverdue(), isFalse);
+
+      await settingsRepo.save(
+        const BackupSettings(
+          frequency: BackupFrequency.daily,
+          googleAccountEmail: null,
+        ),
       );
       expect(await scheduler.runIfOverdue(), isFalse);
 
@@ -286,6 +299,7 @@ void main() {
       await settingsRepo.save(
         BackupSettings(
           frequency: BackupFrequency.daily,
+          googleAccountEmail: 'tailor@example.com',
           lastBackupAt: now.subtract(const Duration(days: 3)),
         ),
       );
@@ -298,6 +312,7 @@ void main() {
       await settingsRepo.save(
         BackupSettings(
           frequency: BackupFrequency.daily,
+          googleAccountEmail: 'tailor@example.com',
           lastBackupAt: now.subtract(const Duration(hours: 23)),
         ),
       );
@@ -312,6 +327,7 @@ void main() {
         BackupSettings(
           frequency: BackupFrequency.daily,
           wifiOnly: true,
+          googleAccountEmail: 'tailor@example.com',
           lastBackupAt: now.subtract(const Duration(hours: 25)),
         ),
       );
@@ -332,12 +348,39 @@ void main() {
         const BackupSettings(
           frequency: BackupFrequency.weekly,
           wifiOnly: false,
+          googleAccountEmail: 'tailor@example.com',
           lastBackupAt: null,
         ),
       );
 
       expect(await scheduler.runIfOverdue(), isTrue);
       expect(workmanager.oneOffCalls.single.constraints?.networkType, NetworkType.connected);
+    });
+  });
+
+  group('BackupScheduler.enqueueManualBackup', () {
+    test('enqueues connected one-off task on Android', () async {
+      expect(await scheduler.enqueueManualBackup(), isTrue);
+
+      final call = workmanager.oneOffCalls.single;
+      expect(call.uniqueName, BackupScheduler.manualUniqueName);
+      expect(call.taskName, BackupScheduler.manualBackupTaskName);
+      expect(call.existingWorkPolicy, ExistingWorkPolicy.keep);
+      expect(call.constraints?.networkType, NetworkType.connected);
+      expect(call.backoffPolicy, BackoffPolicy.exponential);
+    });
+
+    test('returns false off Android', () async {
+      final nonAndroidScheduler = BackupScheduler(
+        workmanager: workmanager,
+        settingsRepository: settingsRepo,
+        changeTracker: changeTracker,
+        isAndroid: false,
+        logger: _FakeAppLogger(),
+      );
+
+      expect(await nonAndroidScheduler.enqueueManualBackup(), isFalse);
+      expect(workmanager.oneOffCalls, isEmpty);
     });
   });
 
@@ -363,6 +406,18 @@ void main() {
         ),
         isTrue,
       );
+      expect(fakeEngine.lastForce, isFalse);
+
+      expect(
+        await executeBackupBackgroundTask(
+          taskName: BackupScheduler.manualBackupTaskName,
+          engine: fakeEngine,
+          settingsRepository: settingsRepo,
+          logger: _FakeAppLogger(),
+        ),
+        isTrue,
+      );
+      expect(fakeEngine.lastForce, isTrue);
 
       fakeEngine.outcomeToReturn = const BackupNoChanges();
       expect(
@@ -374,6 +429,18 @@ void main() {
         ),
         isTrue,
       );
+      expect(fakeEngine.lastForce, isFalse);
+
+      expect(
+        await executeBackupBackgroundTask(
+          taskName: BackupScheduler.manualBackupTaskName,
+          engine: fakeEngine,
+          settingsRepository: settingsRepo,
+          logger: _FakeAppLogger(),
+        ),
+        isTrue,
+      );
+      expect(fakeEngine.lastForce, isTrue);
     });
 
     test('saves lastError and returns true on AuthRequired (no retry loop)', () async {

@@ -363,7 +363,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
           onPressed: isSaving ? null : _save,
           style: ElevatedButton.styleFrom(
             backgroundColor: AtelierTheme.brandPrimary,
-            disabledBackgroundColor: AtelierTheme.brandPrimary.withOpacity(0.5),
+            disabledBackgroundColor: AtelierTheme.brandPrimary.withValues(alpha: 0.5),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(999),
             ),

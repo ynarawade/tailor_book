@@ -159,7 +159,9 @@ class _TopSnackWrapperState extends State<_TopSnackWrapper>
                   border: Border.all(color: style.borderColor, width: 0.8),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withOpacity(isDark ? 0.35 : 0.08),
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.35 : 0.08,
+                      ),
                       blurRadius: 16,
                       offset: const Offset(0, 6),
                     ),
@@ -176,7 +178,7 @@ class _TopSnackWrapperState extends State<_TopSnackWrapper>
                         color: style.iconBg,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: style.accentColor.withOpacity(0.25),
+                          color: style.accentColor.withValues(alpha: 0.25),
                           width: 0.8,
                         ),
                       ),
@@ -320,12 +322,12 @@ class _SnackStyle {
     }
 
     return _SnackStyle(
-      bgColor: surfaceColor.withOpacity(isDark ? 0.92 : 0.96),
+      bgColor: surfaceColor.withValues(alpha: isDark ? 0.92 : 0.96),
       borderColor: isDark
-          ? AtelierTheme.darkBorderStrong.withOpacity(0.5)
-          : AtelierTheme.lightBorderStrong.withOpacity(0.6),
+          ? AtelierTheme.darkBorderStrong.withValues(alpha: 0.5)
+          : AtelierTheme.lightBorderStrong.withValues(alpha: 0.6),
       accentColor: accent,
-      iconBg: accent.withOpacity(0.12),
+      iconBg: accent.withValues(alpha: 0.12),
       textColor: onSurface,
       subtitleColor: mutedText,
       icon: iconData,

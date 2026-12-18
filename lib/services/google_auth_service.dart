@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:google_sign_in/google_sign_in.dart';
 
+import '../core/config/google_auth_config.dart';
 import '../core/utils/app_logger.dart';
 import 'backup_failures.dart';
 
@@ -17,11 +18,15 @@ class GoogleAuthUser {
   /// Optional user display name.
   final String? displayName;
 
+  /// Optional profile picture URL returned by Google Sign-In.
+  final String? photoUrl;
+
   /// Creates a [GoogleAuthUser].
   const GoogleAuthUser({
     required this.id,
     required this.email,
     this.displayName,
+    this.photoUrl,
   });
 
   @override
@@ -30,15 +35,16 @@ class GoogleAuthUser {
     return other is GoogleAuthUser &&
         other.id == id &&
         other.email == email &&
-        other.displayName == displayName;
+        other.displayName == displayName &&
+        other.photoUrl == photoUrl;
   }
 
   @override
-  int get hashCode => Object.hash(id, email, displayName);
+  int get hashCode => Object.hash(id, email, displayName, photoUrl);
 
   @override
   String toString() =>
-      'GoogleAuthUser(id: $id, email: $email, displayName: $displayName)';
+      'GoogleAuthUser(id: $id, email: $email, displayName: $displayName, photoUrl: $photoUrl)';
 }
 
 /// Provides OAuth2 access tokens for Drive backup requests without prompting.
@@ -118,6 +124,7 @@ class PluginGoogleSignInAdapter implements GoogleSignInAdapter {
       id: account.id,
       email: account.email,
       displayName: account.displayName,
+      photoUrl: account.photoUrl,
     );
   }
 
@@ -189,7 +196,7 @@ class GoogleAuthService implements AccessTokenProvider, DriveAuthService {
   GoogleAuthService({
     GoogleSignInAdapter? adapter,
     String? clientId,
-    String? serverClientId,
+    String? serverClientId = GoogleAuthConfig.serverClientId,
     AppLogger logger = const DebugAppLogger(),
   })  : _adapter = adapter ?? PluginGoogleSignInAdapter(),
         _clientId = clientId,

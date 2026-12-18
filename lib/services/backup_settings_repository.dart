@@ -31,6 +31,8 @@ class SharedPreferencesBackupSettingsRepository
   static const String lastBackupAtKey = 'backup_last_backup_at';
   static const String lastErrorKey = 'backup_last_error';
   static const String googleAccountEmailKey = 'backup_google_account_email';
+  static const String googleAccountPhotoUrlKey =
+      'backup_google_account_photo_url';
 
   final Future<SharedPreferences> Function() _prefsProvider;
   final AppLogger _logger;
@@ -51,6 +53,7 @@ class SharedPreferencesBackupSettingsRepository
   Future<BackupSettings> load() {
     return _synchronized(() async {
       final prefs = await _prefsProvider();
+      await prefs.reload();
       return _readSettings(prefs);
     });
   }
@@ -80,6 +83,11 @@ class SharedPreferencesBackupSettingsRepository
         prefs,
         googleAccountEmailKey,
         settings.googleAccountEmail,
+      );
+      await _setOrRemoveString(
+        prefs,
+        googleAccountPhotoUrlKey,
+        settings.googleAccountPhotoUrl,
       );
 
       _revision++;
@@ -152,14 +160,14 @@ class SharedPreferencesBackupSettingsRepository
 
   Future<BackupSettings> _readSettings(SharedPreferences prefs) async {
     final rawFrequency = prefs.getString(frequencyKey);
-    var frequency = BackupFrequency.off;
+    var frequency = BackupFrequency.daily;
     if (rawFrequency != null) {
       final parsed = BackupFrequency.tryParse(rawFrequency);
       if (parsed != null) {
         frequency = parsed;
       } else {
         _logger.debug(
-          'Unknown backup frequency "$rawFrequency"; defaulting to off.',
+          'Unknown backup frequency "$rawFrequency"; defaulting to daily.',
         );
       }
     }
@@ -168,6 +176,7 @@ class SharedPreferencesBackupSettingsRepository
     final lastBackupAt = await _readAndMigrateLastBackupAt(prefs);
     final lastError = prefs.getString(lastErrorKey);
     final googleAccountEmail = prefs.getString(googleAccountEmailKey);
+    final googleAccountPhotoUrl = prefs.getString(googleAccountPhotoUrlKey);
 
     return BackupSettings(
       frequency: frequency,
@@ -175,6 +184,7 @@ class SharedPreferencesBackupSettingsRepository
       lastBackupAt: lastBackupAt,
       lastError: lastError,
       googleAccountEmail: googleAccountEmail,
+      googleAccountPhotoUrl: googleAccountPhotoUrl,
     );
   }
 

@@ -38,13 +38,15 @@ Future<bool> executeBackupBackgroundTask({
   required BackupSettingsRepository settingsRepository,
   AppLogger logger = const DebugAppLogger(),
 }) async {
-  if (taskName != BackupScheduler.backupTaskName) {
+  if (taskName != BackupScheduler.backupTaskName &&
+      taskName != BackupScheduler.manualBackupTaskName) {
     logger.debug('Ignoring unknown WorkManager task: $taskName');
     return true;
   }
 
+  final force = taskName == BackupScheduler.manualBackupTaskName;
   try {
-    final outcome = await engine.run();
+    final outcome = await engine.run(force: force);
     switch (outcome) {
       case BackupSuccess():
       case BackupNoChanges():
@@ -192,8 +194,14 @@ class BackupScheduler {
   /// Unique WorkManager identifier for the overdue catch-up one-off job.
   static const String overdueUniqueName = 'atelier_overdue_backup';
 
-  /// Task name routed through [callbackDispatcher].
+  /// Unique WorkManager identifier for a user-initiated "Back up now" job.
+  static const String manualUniqueName = 'atelier_manual_backup';
+
+  /// Task name routed through [callbackDispatcher] for scheduled runs.
   static const String backupTaskName = 'atelier_drive_backup';
+
+  /// Task name routed through [callbackDispatcher] for manual forced runs.
+  static const String manualBackupTaskName = 'atelier_manual_drive_backup';
 
   /// Interval for [BackupFrequency.daily].
   static const Duration dailyInterval = Duration(hours: 24);
@@ -282,6 +290,11 @@ class BackupScheduler {
     }
 
     final settings = await _settingsRepository.load();
+    final email = settings.googleAccountEmail;
+    if (email == null || email.isEmpty) {
+      return false;
+    }
+
     final interval = _intervalFor(settings.frequency);
     if (interval == null) {
       return false;
@@ -308,6 +321,28 @@ class BackupScheduler {
       backoffPolicyDelay: defaultBackoffDelay,
     );
     _logger.debug('Enqueued overdue Drive backup one-off task.');
+    return true;
+  }
+
+  /// Enqueues an immediate forced backup one-off task on Android so manual
+  /// "Back up now" continues running even if the app is closed from Recents.
+  ///
+  /// Returns `true` if queued with WorkManager, or `false` off Android.
+  Future<bool> enqueueManualBackup() async {
+    if (!_isAndroid) {
+      return false;
+    }
+
+    await initialize();
+    await _workmanager.registerOneOffTask(
+      manualUniqueName,
+      manualBackupTaskName,
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingWorkPolicy.keep,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: defaultBackoffDelay,
+    );
+    _logger.debug('Enqueued manual Drive backup one-off task.');
     return true;
   }
 

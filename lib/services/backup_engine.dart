@@ -11,6 +11,7 @@ import '../models/backup_engine_types.dart';
 import '../models/backup_manifest.dart';
 import 'backup_failures.dart';
 import 'backup_image_path_resolver.dart';
+import 'backup_notification_service.dart';
 import 'backup_settings_repository.dart';
 import 'backup_snapshot_serializer.dart';
 import 'backup_storage.dart';
@@ -60,6 +61,7 @@ class BackupEngine {
   final BackupSettingsRepository _settingsRepository;
   final Future<Directory> Function() _documentsDirectoryProvider;
   final BackupImagePathResolver _pathResolver;
+  final BackupNotificationService? _notificationService;
   final AppLogger _logger;
   final DateTime Function() _clock;
 
@@ -76,6 +78,7 @@ class BackupEngine {
     required BackupSettingsRepository settingsRepository,
     Future<Directory> Function()? documentsDirectoryProvider,
     BackupImagePathResolver pathResolver = const BackupImagePathResolver(),
+    BackupNotificationService? notificationService,
     AppLogger logger = const DebugAppLogger(),
     DateTime Function()? clock,
   })  : _storage = storage,
@@ -86,6 +89,7 @@ class BackupEngine {
         _documentsDirectoryProvider =
             documentsDirectoryProvider ?? getApplicationDocumentsDirectory,
         _pathResolver = pathResolver,
+        _notificationService = notificationService,
         _logger = logger,
         _clock = clock ?? DateTime.now;
 
@@ -112,6 +116,12 @@ class BackupEngine {
         _emitProgress(const BackupProgress(stage: BackupStage.completed));
         return const BackupNoChanges();
       }
+
+      await _notificationService?.showBackupProgress(
+        completed: 0,
+        total: 0,
+        subtitle: 'Preparing backup…',
+      );
 
       final documentsDir = await _documentsDirectoryProvider();
       final customerRows = await _database.getAllCustomers();
@@ -174,6 +184,10 @@ class BackupEngine {
               currentItem: image.relativePath,
             ),
           );
+          await _notificationService?.showBackupProgress(
+            completed: 0,
+            total: imagesToUpload.length,
+          );
         }
         await _storage.upload(
           image.relativePath,
@@ -188,6 +202,10 @@ class BackupEngine {
             currentItem: image.relativePath,
           ),
         );
+        await _notificationService?.showBackupProgress(
+          completed: i + 1,
+          total: imagesToUpload.length,
+        );
       }
 
       _emitProgress(
@@ -197,6 +215,11 @@ class BackupEngine {
           totalItems: 2,
           currentItem: snapshotFileName,
         ),
+      );
+      await _notificationService?.showBackupProgress(
+        completed: 0,
+        total: 0,
+        subtitle: 'Uploading backup snapshot…',
       );
 
       final now = _clock();
@@ -285,6 +308,10 @@ class BackupEngine {
       );
 
       _emitProgress(const BackupProgress(stage: BackupStage.completed));
+      final completeMessage = imagesToUpload.isNotEmpty
+          ? 'Backed up ${imagesToUpload.length} photo(s) to Google Drive'
+          : 'Google Drive backup is up to date';
+      await _notificationService?.showBackupComplete(message: completeMessage);
       return BackupSuccess(
         uploadedImageCount: imagesToUpload.length,
         deletedOrphanCount: orphans.length,
@@ -294,22 +321,26 @@ class BackupEngine {
       _logger.error('Backup halted: auth required', error, stackTrace);
       await _recordFailureError(error.message);
       _emitProgress(const BackupProgress(stage: BackupStage.failed));
+      await _notificationService?.showBackupFailed(message: error.message);
       return BackupAuthRequired(error.message);
     } on StorageFull catch (error, stackTrace) {
       _logger.error('Backup failed: Drive storage full', error, stackTrace);
       await _recordFailureError(error.message);
       _emitProgress(const BackupProgress(stage: BackupStage.failed));
+      await _notificationService?.showBackupFailed(message: error.message);
       return BackupFailed(error.message, error: error, isStorageFull: true);
     } on BackupFailure catch (error, stackTrace) {
       _logger.error('Backup failed', error, stackTrace);
       await _recordFailureError(error.message);
       _emitProgress(const BackupProgress(stage: BackupStage.failed));
+      await _notificationService?.showBackupFailed(message: error.message);
       return BackupFailed(error.message, error: error);
     } catch (error, stackTrace) {
       _logger.error('Unexpected backup failure', error, stackTrace);
       final message = error.toString();
       await _recordFailureError(message);
       _emitProgress(const BackupProgress(stage: BackupStage.failed));
+      await _notificationService?.showBackupFailed(message: message);
       return BackupFailed(message, error: error);
     }
   }

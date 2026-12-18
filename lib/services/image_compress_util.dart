@@ -5,6 +5,8 @@ import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/utils/app_logger.dart';
+
 // NOTE: Do NOT name your class ImagePicker — that name belongs to the package.
 // We call this ImageCompressUtil to make its purpose clear.
 
@@ -29,10 +31,11 @@ class ImageCompressUtil {
     final targetPath = p.join(imagesDir.path, fileName);
 
     // Step 3: Log original size so you can see the difference
+    const logger = DebugAppLogger();
     final originalBytes = await pickedImage.readAsBytes();
     final originalKB = originalBytes.length / 1024;
     if (kDebugMode) {
-      print('Original size: ${originalKB.toStringAsFixed(1)} KB');
+      logger.debug('Original size: ${originalKB.toStringAsFixed(1)} KB');
     }
 
     // Step 4: Compress and save to targetPath
@@ -50,8 +53,8 @@ class ImageCompressUtil {
     if (result != null && kDebugMode) {
       final compressedBytes = await result.readAsBytes();
       final compressedKB = compressedBytes.length / 1024;
-      print('Compressed size: ${compressedKB.toStringAsFixed(1)} KB');
-      print(
+      logger.debug('Compressed size: ${compressedKB.toStringAsFixed(1)} KB');
+      logger.debug(
         'Saved ${((1 - compressedKB / originalKB) * 100).toStringAsFixed(0)}% space',
       );
     }

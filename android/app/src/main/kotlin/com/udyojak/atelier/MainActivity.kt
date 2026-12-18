@@ -1,4 +1,4 @@
-package com.udyojak.atlier
+package com.udyojak.atelier
 
 import io.flutter.embedding.android.FlutterActivity
 

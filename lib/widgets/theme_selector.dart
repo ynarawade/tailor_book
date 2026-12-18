@@ -45,49 +45,58 @@ class ThemeSelector extends StatelessWidget {
             return SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Text(
-                        'SELECT APPEARANCE',
-                        style: TextStyle(
-                          fontFamily: 'Satoshi',
-                          fontSize: 11,
-                          letterSpacing: 2.0,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.grey.shade500,
+                child: RadioGroup<ThemeMode>(
+                  groupValue: currentMode,
+                  onChanged: (value) {
+                    if (value != null) {
+                      themeController.setThemeMode(value);
+                      Navigator.pop(ctx);
+                    }
+                  },
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'SELECT APPEARANCE',
+                          style: TextStyle(
+                            fontFamily: 'Satoshi',
+                            fontSize: 11,
+                            letterSpacing: 2.0,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.grey.shade500,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    _buildRadioOption(
-                      context: ctx,
-                      title: 'Light',
-                      subtitle: 'Always use light theme',
-                      icon: LucideIcons.sun,
-                      mode: ThemeMode.light,
-                      isSelected: currentMode == ThemeMode.light,
-                    ),
-                    _buildRadioOption(
-                      context: ctx,
-                      title: 'Dark',
-                      subtitle: 'Always use dark theme',
-                      icon: LucideIcons.moon,
-                      mode: ThemeMode.dark,
-                      isSelected: currentMode == ThemeMode.dark,
-                    ),
-                    _buildRadioOption(
-                      context: ctx,
-                      title: 'System Default',
-                      subtitle: 'Match system theme settings',
-                      icon: LucideIcons.monitor,
-                      mode: ThemeMode.system,
-                      isSelected: currentMode == ThemeMode.system,
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      _buildRadioOption(
+                        context: ctx,
+                        title: 'Light',
+                        subtitle: 'Always use light theme',
+                        icon: LucideIcons.sun,
+                        mode: ThemeMode.light,
+                        isSelected: currentMode == ThemeMode.light,
+                      ),
+                      _buildRadioOption(
+                        context: ctx,
+                        title: 'Dark',
+                        subtitle: 'Always use dark theme',
+                        icon: LucideIcons.moon,
+                        mode: ThemeMode.dark,
+                        isSelected: currentMode == ThemeMode.dark,
+                      ),
+                      _buildRadioOption(
+                        context: ctx,
+                        title: 'System Default',
+                        subtitle: 'Match system theme settings',
+                        icon: LucideIcons.monitor,
+                        mode: ThemeMode.system,
+                        isSelected: currentMode == ThemeMode.system,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -133,14 +142,7 @@ class ThemeSelector extends StatelessWidget {
       ),
       trailing: Radio<ThemeMode>(
         value: mode,
-        groupValue: themeController.themeMode,
         activeColor: AtelierTheme.brandPrimary,
-        onChanged: (value) {
-          if (value != null) {
-            themeController.setThemeMode(value);
-            Navigator.pop(context);
-          }
-        },
       ),
       onTap: () {
         themeController.setThemeMode(mode);

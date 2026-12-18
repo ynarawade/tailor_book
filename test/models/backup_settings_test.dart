@@ -27,7 +27,7 @@ void main() {
     test('uses expected defaults', () {
       const settings = BackupSettings();
 
-      expect(settings.frequency, BackupFrequency.off);
+      expect(settings.frequency, BackupFrequency.daily);
       expect(settings.wifiOnly, isTrue);
       expect(settings.lastBackupAt, isNull);
       expect(settings.lastError, isNull);

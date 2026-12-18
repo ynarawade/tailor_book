@@ -11,7 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../bloc/customer_bloc.dart';
 import '../bloc/customer_event.dart';
 import '../core/theme/atelier_theme.dart';
-import '../core/utils/phoneFormatter.dart';
+import '../core/utils/phone_formatter.dart';
 import '../database/database_helper.dart';
 import '../models/customer.dart';
 import '../services/image_compress_util.dart';
@@ -660,7 +660,7 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen> {
                           border: Border.all(
                             color: Theme.of(
                               context,
-                            ).colorScheme.outline.withOpacity(0.5),
+                            ).colorScheme.outline.withValues(alpha: 0.5),
                           ),
                         ),
                       ),

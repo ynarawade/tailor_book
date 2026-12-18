@@ -35,25 +35,30 @@ class BackupSettings {
   /// Signed-in Google account email linked for Drive backup, if any.
   final String? googleAccountEmail;
 
+  /// Signed-in Google account avatar URL, if any.
+  final String? googleAccountPhotoUrl;
+
   /// Creates a [BackupSettings] instance with safe offline-first defaults.
   const BackupSettings({
-    this.frequency = BackupFrequency.off,
+    this.frequency = BackupFrequency.daily,
     this.wifiOnly = true,
     this.lastBackupAt,
     this.lastError,
     this.googleAccountEmail,
+    this.googleAccountPhotoUrl,
   });
 
   /// Returns a copy with the specified fields updated.
   ///
   /// Passing `null` for nullable fields ([lastBackupAt], [lastError],
-  /// [googleAccountEmail]) explicitly clears them.
+  /// [googleAccountEmail], [googleAccountPhotoUrl]) explicitly clears them.
   BackupSettings copyWith({
     BackupFrequency? frequency,
     bool? wifiOnly,
     Object? lastBackupAt = _unset,
     Object? lastError = _unset,
     Object? googleAccountEmail = _unset,
+    Object? googleAccountPhotoUrl = _unset,
   }) {
     return BackupSettings(
       frequency: frequency ?? this.frequency,
@@ -67,6 +72,9 @@ class BackupSettings {
       googleAccountEmail: identical(googleAccountEmail, _unset)
           ? this.googleAccountEmail
           : googleAccountEmail as String?,
+      googleAccountPhotoUrl: identical(googleAccountPhotoUrl, _unset)
+          ? this.googleAccountPhotoUrl
+          : googleAccountPhotoUrl as String?,
     );
   }
 
@@ -78,7 +86,8 @@ class BackupSettings {
         other.wifiOnly == wifiOnly &&
         other.lastBackupAt == lastBackupAt &&
         other.lastError == lastError &&
-        other.googleAccountEmail == googleAccountEmail;
+        other.googleAccountEmail == googleAccountEmail &&
+        other.googleAccountPhotoUrl == googleAccountPhotoUrl;
   }
 
   @override
@@ -88,6 +97,7 @@ class BackupSettings {
         lastBackupAt,
         lastError,
         googleAccountEmail,
+        googleAccountPhotoUrl,
       );
 
   @override
@@ -97,7 +107,8 @@ class BackupSettings {
         'wifiOnly: $wifiOnly, '
         'lastBackupAt: $lastBackupAt, '
         'lastError: $lastError, '
-        'googleAccountEmail: $googleAccountEmail'
+        'googleAccountEmail: $googleAccountEmail, '
+        'googleAccountPhotoUrl: $googleAccountPhotoUrl'
         ')';
   }
 }

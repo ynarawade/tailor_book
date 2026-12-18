@@ -1,10 +1,13 @@
-import 'package:atelier/screens/home_screen.dart';
+import 'package:atelier/screens/startup_gate_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import 'bloc/background_restore_cubit.dart';
 import 'bloc/customer_bloc.dart';
 import 'core/theme/atelier_theme.dart';
 import 'core/theme/theme_controller.dart';
+import 'services/backup_composition_root.dart';
+import 'services/onboarding_status_repository.dart';
 
 final themeController = ThemeController();
 
@@ -24,6 +27,17 @@ class MyApp extends StatelessWidget {
           create: (context) =>
               CustomerBloc(), // or your Bloc initialization logic
         ),
+        BlocProvider<BackgroundRestoreCubit>(
+          create: (_) {
+            final composition = createBackupComposition();
+            return BackgroundRestoreCubit(
+              restoreEngine: composition.restoreEngine,
+              onboardingStatus: SharedPreferencesOnboardingStatusRepository(),
+              logger: composition.logger,
+              onClose: composition.dispose,
+            );
+          },
+        ),
       ],
       child: ListenableBuilder(
         listenable: themeController,
@@ -35,7 +49,7 @@ class MyApp extends StatelessWidget {
             theme: AtelierTheme.lightTheme(),
             darkTheme: AtelierTheme.darkTheme(),
 
-            home: const HomeScreen(),
+            home: const StartupGateScreen(),
           );
         },
       ),
